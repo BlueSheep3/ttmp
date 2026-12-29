@@ -54,12 +54,18 @@ impl Playlist {
 	pub fn get_all_names(savedata_path: &Path) -> Result<Vec<String>> {
 		let mut names = Vec::new();
 		for list in fs::read_dir(savedata_path.join("list"))? {
-			let name = list?
+			let list = list?;
+			let name = list
 				.file_name()
 				.into_string()
 				.map_err(DataError::FileNotUtf8Name)?;
-			let base = name.strip_suffix(".ron").unwrap_or(&name);
-			names.push(base.to_owned());
+			let Some(base) = name.strip_suffix(".ron").filter(|s| !s.is_empty()) else {
+				continue;
+			};
+			let kind = list.file_type()?;
+			if kind.is_file() || (kind.is_symlink() && list.path().is_file()) {
+				names.push(base.to_owned());
+			}
 		}
 		Ok(names)
 	}
@@ -80,4 +86,22 @@ impl Playlist {
 pub fn get_song_name(path: &'_ Path) -> Cow<'_, str> {
 	path.file_name()
 		.map_or_else(|| path.to_string_lossy(), |n| n.to_string_lossy())
+}
+
+#[test]
+fn list_names_match_saved_files() -> Result<()> {
+	let root = std::env::temp_dir().join(format!("ttmp-list-{}", std::process::id()));
+	fs::create_dir(&root)?;
+	let list = root.join("list");
+	fs::create_dir(&list)?;
+	Playlist::default().save("mix.v2", &root)?;
+	fs::write(list.join("mix.v2"), "")?;
+	fs::write(list.join("mix.v2.ron.bak"), "")?;
+	fs::write(list.join(".ron"), "")?;
+	fs::create_dir(list.join("folder.ron"))?;
+
+	let names = Playlist::get_all_names(&root);
+	fs::remove_dir_all(&root)?;
+	assert_eq!(names?, ["mix.v2"]);
+	Ok(())
 }
